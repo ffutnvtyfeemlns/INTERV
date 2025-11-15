@@ -3,8 +3,26 @@
 import { generateObject } from "ai";
 import { google } from "@ai-sdk/google";
 
-import { db } from "@/firebase/admin";
 import { feedbackSchema } from "@/constants";
+import { promises as fs } from "fs";
+import path from "path";
+
+const INTERVIEWS_FILE = path.join(process.cwd(), "data", "interviews.json");
+const FEEDBACK_FILE = path.join(process.cwd(), "data", "feedback.json");
+
+async function readJson(file: string) {
+  try {
+    const raw = await fs.readFile(file, "utf-8");
+    return JSON.parse(raw || "[]");
+  } catch (e) {
+    return [];
+  }
+}
+
+async function writeJson(file: string, data: any) {
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, JSON.stringify(data, null, 2), "utf-8");
+}
 
 export async function createFeedback(params: CreateFeedbackParams) {
   const { interviewId, userId, transcript, feedbackId } = params;
@@ -49,17 +67,15 @@ export async function createFeedback(params: CreateFeedbackParams) {
       createdAt: new Date().toISOString(),
     };
 
-    let feedbackRef;
+    const feedbacks = await readJson(FEEDBACK_FILE);
+    const id = feedbackId || Date.now().toString();
+    const newFeedback = { id, ...feedback };
+    const existingIndex = feedbacks.findIndex((f: any) => f.id === id);
+    if (existingIndex >= 0) feedbacks[existingIndex] = newFeedback;
+    else feedbacks.push(newFeedback);
+    await writeJson(FEEDBACK_FILE, feedbacks);
 
-    if (feedbackId) {
-      feedbackRef = db.collection("feedback").doc(feedbackId);
-    } else {
-      feedbackRef = db.collection("feedback").doc();
-    }
-
-    await feedbackRef.set(feedback);
-
-    return { success: true, feedbackId: feedbackRef.id };
+    return { success: true, feedbackId: id };
   } catch (error) {
     console.error("Error saving feedback:", error);
     return { success: false };
@@ -67,59 +83,38 @@ export async function createFeedback(params: CreateFeedbackParams) {
 }
 
 export async function getInterviewById(id: string): Promise<Interview | null> {
-  const interview = await db.collection("interviews").doc(id).get();
-
-  return interview.data() as Interview | null;
+  const interviews = await readJson(INTERVIEWS_FILE);
+  const interview = interviews.find((i: any) => i.id === id);
+  return (interview as Interview) || null;
 }
 
 export async function getFeedbackByInterviewId(
   params: GetFeedbackByInterviewIdParams
 ): Promise<Feedback | null> {
   const { interviewId, userId } = params;
-
-  const querySnapshot = await db
-    .collection("feedback")
-    .where("interviewId", "==", interviewId)
-    .where("userId", "==", userId)
-    .limit(1)
-    .get();
-
-  if (querySnapshot.empty) return null;
-
-  const feedbackDoc = querySnapshot.docs[0];
-  return { id: feedbackDoc.id, ...feedbackDoc.data() } as Feedback;
+  const feedbacks = await readJson(FEEDBACK_FILE);
+  const feedback = feedbacks.find((f: any) => f.interviewId === interviewId && f.userId === userId);
+  return (feedback as Feedback) || null;
 }
 
 export async function getLatestInterviews(
   params: GetLatestInterviewsParams
 ): Promise<Interview[] | null> {
   const { userId, limit = 20 } = params;
-
-  const interviews = await db
-    .collection("interviews")
-    .orderBy("createdAt", "desc")
-    .where("finalized", "==", true)
-    .where("userId", "!=", userId)
-    .limit(limit)
-    .get();
-
-  return interviews.docs.map((doc) => ({
-    id: doc.id,
-    ...doc.data(),
-  })) as Interview[];
+  const interviews = await readJson(INTERVIEWS_FILE);
+  const filtered = interviews
+    .filter((i: any) => i.finalized === true && i.userId !== userId)
+    .sort((a: any, b: any) => (a.createdAt < b.createdAt ? 1 : -1))
+    .slice(0, limit);
+  return filtered as Interview[];
 }
 
 export async function getInterviewsByUserId(
   userId: string
 ): Promise<Interview[] | null> {
-  const interviews = await db
-    .collection("interviews")
-    .where("userId", "==", userId)
-    .orderBy("createdAt", "desc")
-    .get();
-
-  return interviews.docs.map((doc) => ({
-    id: doc.id,
-    ...doc.data(),
-  })) as Interview[];
+  const interviews = await readJson(INTERVIEWS_FILE);
+  const filtered = interviews
+    .filter((i: any) => i.userId === userId)
+    .sort((a: any, b: any) => (a.createdAt < b.createdAt ? 1 : -1));
+  return filtered as Interview[];
 }

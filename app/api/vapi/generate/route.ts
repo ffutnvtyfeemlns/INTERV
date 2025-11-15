@@ -1,7 +1,7 @@
 import { generateText } from "ai";
 import { google } from "@ai-sdk/google";
 
-import { db } from "@/firebase/admin";
+// Removed firebase DB dependency; this endpoint now returns generated interview data
 import { getRandomInterviewCover } from "@/lib/utils";
 
 export async function POST(request: Request) {
@@ -37,9 +37,9 @@ export async function POST(request: Request) {
       createdAt: new Date().toISOString(),
     };
 
-    await db.collection("interviews").add(interview);
-
-    return Response.json({ success: true }, { status: 200 });
+    // For now we don't persist interviews (Firebase removed).
+    // Return the generated interview so the frontend can proceed.
+    return Response.json({ success: true, interview }, { status: 200 });
   } catch (error) {
     console.error("Error:", error);
     return Response.json({ success: false, error: error }, { status: 500 });
